@@ -9,3 +9,9 @@
 /outliers_removal/logs/
 /noise_removal/*.pyc
 /outliers_removal/*.pyc
+
+# PointCleanNet python3 generated outputs
+python3version/results/
+python3version/results_full_py3/
+python3version/results_sample1000_py3/
+python3version/logs/
