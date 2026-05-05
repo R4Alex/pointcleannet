@@ -48,11 +48,19 @@ def eval_pcpnet(opt):
     random.seed(opt.seed)
     torch.manual_seed(opt.seed)
 
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print("Using device: {}".format(device))
+
     model_filename = os.path.join(opt.modeldir, opt.model + "_model.pth")
     param_filename = os.path.join(opt.modeldir, opt.model+opt.parmpostfix)
 
     # load model and training parameters
-    trainopt = torch.load(param_filename)
+    trainopt = torch.load(
+        param_filename,
+        map_location="cpu",
+        weights_only=False,
+        encoding="latin1",
+    )
     trainopt.outputs = ['outliers']
     if opt.batchSize == 0:
         model_batchSize = trainopt.batchSize
@@ -106,8 +114,16 @@ def eval_pcpnet(opt):
         use_feat_stn=trainopt.use_feat_stn,
         sym_op=trainopt.sym_op,
         point_tuple=trainopt.point_tuple)
-    regressor.load_state_dict(torch.load(model_filename))
-    regressor.cuda()
+
+    state = torch.load(
+        model_filename,
+        map_location="cpu",
+        weights_only=False,
+        encoding="latin1",
+    )
+    regressor.load_state_dict(state)
+    regressor.to(device)
+
     shape_ind = 0
     shape_patch_offset = 0
     if opt.sampling == 'full':
@@ -132,66 +148,75 @@ def eval_pcpnet(opt):
             points,originals,patch_radiuses, outliers,data_trans = data
         else:
             points,originals,patch_radiuses, data_trans = data
-        points = Variable(points, volatile=True)
-        points = points.transpose(2, 1)
-        points = points.cuda()
-        data_trans = data_trans.cuda()
-        pred, trans, _, _ = regressor(points)
-        # don't need to work with autograd variables anymore
-        pred = pred.data
-        if trans is not None:
-            trans = trans.data
-        # post-processing of the prediction
-        for oi, o in enumerate(trainopt.outputs):
-            if o == 'unoriented_normals' or o == 'oriented_normals':
-                o_pred = pred[:, output_pred_ind[oi]:output_pred_ind[oi]+3]
 
-                if trainopt.use_point_stn:
-                    # transform predictions with inverse transform
-                    # since we know the transform to be a rotation (QSTN), the transpose is the inverse
-                    o_pred[:, :] = torch.bmm(o_pred.unsqueeze(1), trans.transpose(2, 1)).squeeze(1)
+        with torch.no_grad():
+            points = points.float()
+            points = points.transpose(2, 1)
+            points = points.to(device)
+            data_trans = data_trans.to(device)
 
-                if trainopt.use_pca:
-                    # transform predictions with inverse pca rotation (back to world space)
-                    o_pred[:, :] = torch.bmm(o_pred.unsqueeze(1), data_trans.transpose(2, 1)).squeeze(1)
+            pred, trans, _, _ = regressor(points)
 
-                # normalize normals
-                o_pred_len = torch.max(torch.cuda.FloatTensor([sys.float_info.epsilon*100]), o_pred.norm(p=2, dim=1, keepdim=True))
-                o_pred = o_pred / o_pred_len
-                pred[:, output_pred_ind[oi]:output_pred_ind[oi]+3] = o_pred
-            elif o in ['clean_points']:
+            # post-processing of the prediction
+            for oi, o in enumerate(trainopt.outputs):
+                if o == 'unoriented_normals' or o == 'oriented_normals':
+                    o_pred = pred[:, output_pred_ind[oi]:output_pred_ind[oi]+3]
+
+                    if trainopt.use_point_stn:
+                        # transform predictions with inverse transform
+                        # since we know the transform to be a rotation (QSTN), the transpose is the inverse
+                        o_pred[:, :] = torch.bmm(o_pred.unsqueeze(1), trans.transpose(2, 1)).squeeze(1)
+
+                    if trainopt.use_pca:
+                        # transform predictions with inverse pca rotation (back to world space)
+                        o_pred[:, :] = torch.bmm(o_pred.unsqueeze(1), data_trans.transpose(2, 1)).squeeze(1)
+
+                    # normalize normals
+                    o_pred_len = torch.max(
+                        torch.tensor([sys.float_info.epsilon*100], device=device),
+                        o_pred.norm(p=2, dim=1, keepdim=True)
+                    )
+                    o_pred = o_pred / o_pred_len
+                    pred[:, output_pred_ind[oi]:output_pred_ind[oi]+3] = o_pred
+                elif o in ['clean_points']:
 
 
-                o_pred = pred[:, output_pred_ind[oi]:output_pred_ind[oi]+3]
-                if trainopt.use_point_stn:
-                    # transform predictions with inverse transform
-                    # since we know the transform to be a rotation (QSTN), the transpose is the inverse
-                    o_pred[:, :] = torch.bmm(o_pred.unsqueeze(1), trans.transpose(2, 1)).squeeze(1)
+                    o_pred = pred[:, output_pred_ind[oi]:output_pred_ind[oi]+3]
+                    if trainopt.use_point_stn:
+                        # transform predictions with inverse transform
+                        # since we know the transform to be a rotation (QSTN), the transpose is the inverse
+                        o_pred[:, :] = torch.bmm(o_pred.unsqueeze(1), trans.transpose(2, 1)).squeeze(1)
 
-                if trainopt.use_pca:
-                    # transform predictions with inverse pca rotation (back to world space)
-                    o_pred[:, :] = torch.bmm(o_pred.unsqueeze(1), data_trans.transpose(2, 1)).squeeze(1)
-                n_points = patch_radiuses.shape[0]
-                o_pred = torch.mul(o_pred, torch.t(patch_radiuses.expand(3, n_points)).float().cuda()) + originals.cuda()
-                pred[:, output_pred_ind[oi]:output_pred_ind[oi]+3] = o_pred
-            elif o in ['outliers']:
-                # TODO check dimensions here
-                o_pred = pred[:, output_pred_ind[oi]:output_pred_ind[oi]+1]
-                outliers_value = o_pred.cpu()
-                is_outlier = torch.ByteTensor([1 if x > 0.5 else 0 for x in o_pred])
-                o_pred = originals.cuda()
+                    if trainopt.use_pca:
+                        # transform predictions with inverse pca rotation (back to world space)
+                        o_pred[:, :] = torch.bmm(o_pred.unsqueeze(1), data_trans.transpose(2, 1)).squeeze(1)
+                    n_points = patch_radiuses.shape[0]
+                    o_pred = torch.mul(
+                        o_pred,
+                        torch.t(patch_radiuses.expand(3, n_points)).float().to(device)
+                    ) + originals.to(device)
+                    pred[:, output_pred_ind[oi]:output_pred_ind[oi]+3] = o_pred
+                elif o in ['outliers']:
+                    # TODO check dimensions here
+                    o_pred = pred[:, output_pred_ind[oi]:output_pred_ind[oi]+1]
+                    outliers_value = o_pred.cpu()
+                    is_outlier = torch.ByteTensor([1 if x > 0.5 else 0 for x in outliers_value])
+                    o_pred = originals.to(device)
 
-                o_pred = torch.cat((o_pred, outliers_value.cuda()), 1)
-                pred = o_pred
+                    o_pred = torch.cat((o_pred, outliers_value.to(device)), 1)
+                    pred = o_pred
 
-            elif o == 'max_curvature' or o == 'min_curvature':
-                o_pred = pred[:, output_pred_ind[oi]:output_pred_ind[oi]+1]
+                elif o == 'max_curvature' or o == 'min_curvature':
+                    o_pred = pred[:, output_pred_ind[oi]:output_pred_ind[oi]+1]
 
-                # undo patch size normalization:
-                o_pred[:, :] = o_pred / dataset.patch_radius_absolute[shape_ind][0]
+                    # undo patch size normalization:
+                    o_pred[:, :] = o_pred / dataset.patch_radius_absolute[shape_ind][0]
 
-            else:
-                raise ValueError('Unsupported output type: %s' % (o))
+                else:
+                    raise ValueError('Unsupported output type: %s' % (o))
+
+            pred = pred.cpu()
+
         print('[%s %d/%d] shape %s' % (opt.model, batchind, num_batch-1, dataset.shape_names[shape_ind]))
 
         batch_offset = 0
