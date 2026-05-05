@@ -52,7 +52,7 @@ def eval_pcpnet(opt):
     param_filename = os.path.join(opt.modeldir, opt.model+opt.parmpostfix)
 
     # load model and training parameters
-    trainopt = torch.load(param_filename)
+    trainopt = torch.load(param_filename, map_location='cpu')
     trainopt.outputs = ['outliers']
     if opt.batchSize == 0:
         model_batchSize = trainopt.batchSize
@@ -106,8 +106,8 @@ def eval_pcpnet(opt):
         use_feat_stn=trainopt.use_feat_stn,
         sym_op=trainopt.sym_op,
         point_tuple=trainopt.point_tuple)
-    regressor.load_state_dict(torch.load(model_filename))
-    regressor.cuda()
+    regressor.load_state_dict(torch.load(model_filename, map_location='cpu'))
+    # regressor.cuda()
     shape_ind = 0
     shape_patch_offset = 0
     if opt.sampling == 'full':
@@ -134,8 +134,8 @@ def eval_pcpnet(opt):
             points,originals,patch_radiuses, data_trans = data
         points = Variable(points, volatile=True)
         points = points.transpose(2, 1)
-        points = points.cuda()
-        data_trans = data_trans.cuda()
+        # points = points.cuda()
+        # data_trans = data_trans.cuda()
         pred, trans, _, _ = regressor(points)
         # don't need to work with autograd variables anymore
         pred = pred.data
@@ -179,9 +179,9 @@ def eval_pcpnet(opt):
                 o_pred = pred[:, output_pred_ind[oi]:output_pred_ind[oi]+1]
                 outliers_value = o_pred.cpu()
                 is_outlier = torch.ByteTensor([1 if x > 0.5 else 0 for x in o_pred])
-                o_pred = originals.cuda()
+                o_pred = originals
 
-                o_pred = torch.cat((o_pred, outliers_value.cuda()), 1)
+                o_pred = torch.cat((o_pred, outliers_value), 1)
                 pred = o_pred
 
             elif o == 'max_curvature' or o == 'min_curvature':

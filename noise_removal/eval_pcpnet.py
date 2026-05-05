@@ -106,8 +106,9 @@ def eval_pcpnet(opt):
         use_feat_stn=trainopt.use_feat_stn,
         sym_op=trainopt.sym_op,
         point_tuple=trainopt.point_tuple)
-    regressor.load_state_dict(torch.load(model_filename))
-    regressor.cuda()
+    # regressor.load_state_dict(torch.load(model_filename))
+    regressor.load_state_dict(torch.load(model_filename, map_location='cpu'))
+    # regressor.cuda()
 
     shape_ind = 0
     shape_patch_offset = 0
