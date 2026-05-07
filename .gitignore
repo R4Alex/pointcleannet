@@ -15,3 +15,12 @@ python3version/results/
 python3version/results_full_py3/
 python3version/results_sample1000_py3/
 python3version/logs/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# PointCleanNet noise_removal Python 3 generated outputs
+python3version/noise_removal/results*/
+python3version/noise_removal/logs/
+python3version/noise_removal/*.npy
